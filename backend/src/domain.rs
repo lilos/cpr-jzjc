@@ -233,6 +233,9 @@ pub struct DetectionConfig {
     pub auto_disable: bool,
     pub auto_move_group: bool,
     pub target_group_id: String,
+    /// `0` does not limit scheduled moves and is omitted so older plugins can read the state.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub target_group_max_accounts: u32,
     #[serde(default = "default_max_concurrency")]
     pub max_concurrency: u32,
     /// lm-detector challenges per round (1–3). Three valid replies give a calibrated confidence; fewer give a
@@ -242,6 +245,9 @@ pub struct DetectionConfig {
 }
 fn default_challenges_per_round() -> u32 {
     1
+}
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 fn default_max_concurrency() -> u32 {
     4
@@ -279,6 +285,7 @@ impl Default for DetectionConfig {
             auto_disable: false,
             auto_move_group: false,
             target_group_id: String::new(),
+            target_group_max_accounts: 0,
             max_concurrency: 4,
             challenges_per_round: default_challenges_per_round(),
         }
@@ -598,6 +605,9 @@ impl Config {
         }
         if self.failure_retries > 99 {
             return Err("失败后重试次数须为0至99".into());
+        }
+        if self.target_group_max_accounts > 100_000 {
+            return Err("降智分组最大账户数须为0至100000，0表示不限制".into());
         }
         if !(1..=3).contains(&self.challenges_per_round) {
             return Err("每轮挑战数须为1至3".into());
@@ -1194,6 +1204,12 @@ impl Job {
                     "{failed}：{}",
                     error.as_deref().unwrap_or("请检查宿主状态后重试")
                 )),
+                "skipped" => parts.push(
+                    error
+                        .as_deref()
+                        .unwrap_or("降智分组已满，未移组")
+                        .to_string(),
+                ),
                 _ => {}
             }
         }
@@ -1422,6 +1438,28 @@ mod tests {
             .remove("triggerCooldownMinutes");
         let cfg: Config = serde_json::from_value(value).unwrap();
         assert_eq!(cfg.trigger_cooldown_minutes, 30);
+    }
+    #[test]
+    fn degraded_group_cap_defaults_to_unlimited() {
+        let mut value = serde_json::to_value(Config::default()).unwrap();
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("targetGroupMaxAccounts");
+        let mut cfg: Config = serde_json::from_value(value).unwrap();
+        assert_eq!(cfg.target_group_max_accounts, 0);
+        assert!(
+            serde_json::to_value(&cfg)
+                .unwrap()
+                .get("targetGroupMaxAccounts")
+                .is_none()
+        );
+        let models = vec!["gpt-5.6-luna".to_string()];
+        assert!(cfg.validate(&models).is_ok());
+        cfg.target_group_max_accounts = 100_000;
+        assert!(cfg.validate(&models).is_ok());
+        cfg.target_group_max_accounts = 100_001;
+        assert!(cfg.validate(&models).is_err());
     }
     #[test]
     fn failure_retry_settings_validate_and_default_for_old_configs() {

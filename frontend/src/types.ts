@@ -27,7 +27,7 @@ export interface Config {
   requestModel: string; keyId: string; temperature: number | null; reasoningEffort: string; maxOutputTokens: number; timeoutSeconds: number;
   degradedModels: string[]; detectionMethod: DetectionMethod; detectionMethods?: DetectionMethod[]; confirmationMethod?: DetectionMethod | null; degradeRule: 'degraded_model' | 'target_mismatch'; normalGroupId: string; normalGroupIds?: string[]; aliases: Record<string, string>; lowConfidencePercent: number; degradedPercent: number; confirmationRounds: number;
   triggerErrorCodes: TriggerCode[]; triggerCooldownMinutes: number; triggerPlans: string[]; triggerGroups: string[]; triggerPendingGroupId: string; triggerAutoRestore: boolean;
-  lowConfidenceRetries: number; failureRetries: number; requestRejectedAction: 'continue' | 'disable'; retryDelaySeconds: number; autoDisable: boolean; autoMoveGroup: boolean; targetGroupId: string; retentionDays: number; retentionPerAccount: number;
+  lowConfidenceRetries: number; failureRetries: number; requestRejectedAction: 'continue' | 'disable'; retryDelaySeconds: number; autoDisable: boolean; autoMoveGroup: boolean; targetGroupId: string; targetGroupMaxAccounts: number; retentionDays: number; retentionPerAccount: number;
   schedules?: SchedulePlan[]; skipDetectConfirm?: boolean;
   schedule: { enabled: boolean; kind: string; intervalMinutes: number; time: string; timezone: string; scope: string; accountIds: string[]; filter: Filter };
   autoCheckUpdates: boolean; updateIntervalHours: number; mirrorPrefix: string; maxConcurrency: number; challengesPerRound: number;
@@ -36,7 +36,7 @@ export const detectionFields = [
   'requestModel','keyId','temperature','reasoningEffort','maxOutputTokens','timeoutSeconds',
   'degradedModels','detectionMethod','detectionMethods','confirmationMethod','degradeRule','normalGroupId','normalGroupIds','aliases','lowConfidencePercent',
   'degradedPercent','confirmationRounds','lowConfidenceRetries','failureRetries','requestRejectedAction',
-  'retryDelaySeconds','autoDisable','autoMoveGroup','targetGroupId','maxConcurrency','challengesPerRound'
+  'retryDelaySeconds','autoDisable','autoMoveGroup','targetGroupId','targetGroupMaxAccounts','maxConcurrency','challengesPerRound'
 ] as const
 export type DetectionConfig = Pick<Config, typeof detectionFields[number]>
 export interface SchedulePlan {

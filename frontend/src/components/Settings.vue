@@ -270,7 +270,7 @@ const dirty = computed(() => {
   return !mapping || Array.from(planAliasText.value.values()).some(v=>!parseAliases(v)) || snapshot(cfg.value, mapping) !== savedSnapshot.value
 })
 
-type NumberKey = 'challengesPerRound' | 'maxOutputTokens' | 'timeoutSeconds' | 'maxConcurrency' | 'lowConfidencePercent' | 'degradedPercent' | 'confirmationRounds' | 'lowConfidenceRetries' | 'failureRetries' | 'retryDelaySeconds' | 'retentionPerAccount' | 'triggerCooldownMinutes' | 'updateIntervalHours'
+type NumberKey = 'challengesPerRound' | 'maxOutputTokens' | 'timeoutSeconds' | 'maxConcurrency' | 'lowConfidencePercent' | 'degradedPercent' | 'confirmationRounds' | 'lowConfidenceRetries' | 'failureRetries' | 'retryDelaySeconds' | 'retentionPerAccount' | 'triggerCooldownMinutes' | 'updateIntervalHours' | 'targetGroupMaxAccounts'
 interface NumberField { key: NumberKey; label: string; min: number; max?: number; step?: number; help: string; detail?: string }
 function number(event:Event,key:NumberKey) {
   const n=Number((event.target as HTMLInputElement).value)
@@ -726,6 +726,11 @@ function save() {
         <ZSelect v-model="params.targetGroupId" class="normal-select" :options="targetOptions" placeholder="选择已有分组" aria-label="降智目标分组" />
         <span class="help">{{ editing ? '本计划确认降智后的移组目标。' : '供「移入降智」按钮和自动移组使用。关闭自动移组时仍可手动移入。' }}</span>
       </div>
+      <div v-if="params.autoMoveGroup" class="normal-group">
+        <label class="field-label" :for="id('cap')">降智分组最大账户数</label>
+        <input :id="id('cap')" class="control cap-input" type="number" min="0" max="100000" step="1" :value="params.targetGroupMaxAccounts ?? 0" :aria-describedby="id('cap-help')" @input="number($event, 'targetGroupMaxAccounts')">
+        <span :id="id('cap-help')" class="help">{{ editing ? '只限制本计划确认降智后移入该分组。' : '会复制到新建的定时计划，只限制计划的自动移入。手动检测、被动检测、日志触发和「移入降智」不使用这个数。' }}0 表示不限制。人数按宿主分组的当前成员计算，已在组内的账户计入人数。达到上限后本次不移入，账户留在原分组。</span>
+      </div>
       <div class="normal-group">
         <span class="field-label">正常分组</span>
         <ZSelect v-model="normalSelection" multiple clearable class="normal-select" :options="normalOptions" :placeholder="editing ? '不使用' : '不使用（隐藏移回正常按钮）'" aria-label="正常分组" />
@@ -1168,6 +1173,7 @@ html[data-theme='dark'] .control { color-scheme: dark; }
 .normal-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 14px; }
 .normal-group .field-label { white-space: nowrap; font-size: 13px; }
 .normal-group .normal-select { flex: 0 1 340px; min-width: 200px; }
+.normal-group .cap-input { width: 7.5rem; flex: none; }
 .normal-group .help { flex-basis: 100%; }
 .rule-field { margin-bottom: 16px; }
 .detection-method-field { gap: 8px; margin-bottom: 20px; }
