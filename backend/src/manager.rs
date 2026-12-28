@@ -131,11 +131,6 @@ pub struct Manager {
     pub instance_id: String,
 }
 
-enum DegradedMove {
-    Moved,
-    Full { count: u64, limit: u32 },
-}
-
 impl Manager {
     pub fn new(progress: Arc<Progress>) -> Self {
         Self {
@@ -659,11 +654,33 @@ impl Manager {
                 "计划配置与任务索引超过存储预算，请缩小范围或清理历史记录",
             ));
         }
+        let in_place = |a: &Account| {
+            cfg.auto_restore
+                && !cfg.move_before_detection
+                && matches!(a.groups.as_slice(), [group] if group.id == cfg.target_group_id)
+        };
+        let origins = if cfg.restore_original && !cfg.move_before_detection {
+            let ids = selected
+                .iter()
+                .filter_map(|(_, a)| a.as_ref().filter(|a| in_place(a)).map(|a| a.id.as_str()));
+            Some(Origins::load(host, ids).await?)
+        } else {
+            None
+        };
         let mut submitted = vec![];
         for (id, account) in selected {
             submitted.push(id.clone());
             let Some(a) = account else {
                 continue;
+            };
+            let started_in_degraded_group = in_place(&a);
+            let original_group_ids = if started_in_degraded_group {
+                origins
+                    .as_ref()
+                    .and_then(|store| store.get(&a.id, std::slice::from_ref(&cfg.target_group_id)))
+                    .map(<[String]>::to_vec)
+            } else {
+                None
             };
             let job = Job {
                 id: id.clone(),
@@ -703,7 +720,8 @@ impl Manager {
                 group_state: "none".into(),
                 group_error: None,
                 trigger_group_verified: false,
-                original_group_ids: None,
+                started_in_degraded_group,
+                original_group_ids,
                 trigger: None,
             };
             // A deterministic key makes replay after an interrupted submission idempotent.
@@ -1006,6 +1024,7 @@ impl Manager {
             job.config.auto_restore = false;
             changed |= std::mem::take(&mut job.config.restore_original);
             changed |= job.original_group_ids.take().is_some();
+            changed |= std::mem::take(&mut job.started_in_degraded_group);
             job.config.pending_group_id.clear();
             job.active_top_p = false;
             changed |= job.config.passive.take().is_some();
@@ -1328,6 +1347,32 @@ impl Manager {
         origins.save(host).await?;
         Ok(ids)
     }
+    // Only automatic moves are capped. Explicit single and batch moves bypass this check.
+    async fn automatic_group_limit(
+        &self,
+        host: &HostClient,
+        job: &Job,
+        current: &[String],
+        target: &[String],
+    ) -> Result<Option<String>, PluginFault> {
+        // Queued jobs and retries use the live limit for the configured group.
+        // Retain the snapshot for jobs pointing at a former degraded group.
+        let live = &self.control.config;
+        let policy = if target.contains(&live.target_group_id) {
+            live
+        } else {
+            &job.config
+        };
+        let limit = policy.target_group_max_accounts;
+        let group = &policy.target_group_id;
+        if limit == 0 || group.is_empty() || !target.contains(group) || current.contains(group) {
+            return Ok(None);
+        }
+        let count = host::group_member_count(host, group).await?;
+        Ok((count >= u64::from(limit))
+            .then(|| format!("降智分组已有{count}个账户，达到上限{limit}，未移组")))
+    }
+
     // Disabled accounts remain eligible for moving: both actions can be enabled.
     async fn action_account(host: &HostClient, job: &Job) -> Result<bool, PluginFault> {
         let a = host::runtime(host, &job.account_id).await?;
@@ -1451,12 +1496,15 @@ impl Manager {
             // spend its remaining budget on redundant identity/update calls.
             let current = host::account_groups(host, &j.account_id).await?;
             if group_set(&current) == wanted {
-                return Ok(DegradedMove::Moved);
+                return Ok(None);
             }
             if j.trigger_group_verified {
                 if current != [j.config.pending_group_id.as_str()] {
                     return Err(fault("账户分组已变化，已停止自动移组"));
                 }
+            } else if j.started_in_degraded_group && current != [j.config.target_group_id.as_str()]
+            {
+                return Err(fault("账户分组已变化，已停止原地检测后的自动移组"));
             } else if let Some(plan) = &j.plan
                 && current.iter().collect::<BTreeSet<_>>()
                     != plan.original_groups.iter().collect::<BTreeSet<_>>()
@@ -1464,19 +1512,13 @@ impl Manager {
                 return Err(fault("账户分组已变化，已停止计划自动移组"));
             }
             if !restore {
-                let limit = j.config.target_group_max_accounts;
-                // Only a scheduled plan admits new members under this cap.
-                // An account already in the group is not a new member.
-                if j.source == "schedule"
-                    && limit > 0
-                    && !current.iter().any(|id| id == &j.config.target_group_id)
-                {
-                    let count = host::group_member_count(host, &j.config.target_group_id).await?;
-                    if count >= u64::from(limit) {
-                        return Ok(DegradedMove::Full { count, limit });
-                    }
-                }
                 Self::action_account(host, j).await?;
+            }
+            if let Some(reason) = self
+                .automatic_group_limit(host, j, &current, target)
+                .await?
+            {
+                return Ok(Some(reason));
             }
             Self::write_groups(
                 host,
@@ -1488,7 +1530,7 @@ impl Manager {
             )
             .await?;
             Self::action_account(host, j).await?;
-            Ok(DegradedMove::Moved)
+            Ok(None)
         };
         let result = match deadline {
             Some(deadline) => match tokio::time::timeout_at(deadline, action).await {
@@ -1506,13 +1548,11 @@ impl Manager {
             None => action.await,
         };
         match result {
-            Ok(DegradedMove::Moved) => self.jobs[i].0.group_state = "moved".into(),
-            Ok(DegradedMove::Full { count, limit }) => {
+            Ok(None) => self.jobs[i].0.group_state = "moved".into(),
+            Ok(Some(message)) => {
                 let job = &mut self.jobs[i].0;
                 job.group_state = "skipped".into();
-                job.group_error = Some(format!(
-                    "降智分组已有{count}个账户，达到上限{limit}，未移组"
-                ));
+                job.group_error = Some(message);
             }
             Err(e) => {
                 self.jobs[i].0.group_state = "failed".into();
@@ -1540,6 +1580,12 @@ impl Manager {
                     && group_set(&current) != group_set(&plan.original_groups)
                 {
                     return Err(fault("账户分组已变化，已停止计划自动移组"));
+                }
+                if let Some(reason) = self
+                    .automatic_group_limit(host, j, &current, pending)
+                    .await?
+                {
+                    return Err(fault(reason));
                 }
                 Self::write_groups(
                     host,

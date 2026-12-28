@@ -2551,6 +2551,65 @@ class Integration(unittest.TestCase):
         report=self.host.request('api/report?id='+job['id'])
         self.assertEqual(report['config']['normalGroupIds'],['group-test','group-extra'])
 
+    def setup_in_place(self, **options):
+        self.normal_group_setup()
+        self.config(autoRestore=True,targetGroupId='group-degraded',detectionMethod='top_p',
+                    normalGroupId='group-test',**options)
+        original=self.host.callback
+        def callback(method,p,body):
+            if method=='host.model.stream_read':
+                return model_events({'type':'response.completed','response':{'top_p':1}},end=True)
+            return original(method,p,body)
+        self.host.callback=callback
+
+    def test_in_place_plan_restore(self):
+        self.setup_in_place(schedules=[self.plan('recover','group-degraded')])
+        self.host.memberships=['group-degraded']
+        self.assertEqual(self.run_plan('recover')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual([u['groupIds'] for u in self.host.updates],[['group-test']])
+
+    def test_in_place_restore_original(self):
+        self.setup_in_place(restoreOriginal=True)
+        self.host.memberships=['group-test','group-extra']
+        self.host.request('api/move-degraded',dict(accountIds=['acct-test'],targetGroupIds=['group-degraded']))
+        identity=self.submit()
+        self.host.tick(2)
+        report=self.host.request('api/report?id='+identity)
+        self.assertEqual(report['groupState'],'moved')
+        self.assertEqual(self.memberships(),['group-extra','group-test'])
+
+    def test_in_place_restore_guards(self):
+        self.setup_in_place()
+        for i,(start,end,state) in enumerate([
+            (['group-extra'],['group-extra'],'none'),
+            (['group-extra'],['group-degraded'],'none'),
+            (['group-degraded','group-extra'],['group-degraded','group-extra'],'none'),
+            (['group-degraded'],['group-extra'],'failed'),
+            (['group-degraded'],['group-degraded'],'moved'),
+        ]):
+            self.host.memberships=start
+            identity=self.host.request('api/submit',dict(accountIds=['acct-test'],requestId=f'guard-{i}'))['submitted'][0]
+            self.host.memberships=end
+            self.host.tick(2)
+            report=self.host.request('api/report?id='+identity)
+            self.assertEqual((report['verdict'],report['groupState']),('no_match',state))
+            self.assertEqual(self.host.memberships,['group-test'] if state=='moved' else end)
+        self.assertEqual(self.host.move_calls,1)
+
+    def test_in_place_missing_origin_keeps_isolation(self):
+        self.setup_in_place(restoreOriginal=True)
+        self.host.memberships=['group-degraded']
+        identity=self.submit()
+        self.host.tick(2)
+        report=self.host.request('api/report?id='+identity)
+        self.assertEqual(report['groupState'],'failed')
+        self.assertIn('无历史原分组信息',report['message'])
+        self.assertEqual(self.host.move_calls,0)
+
+    def test_in_place_requires_degraded_group(self):
+        self.host.request('api/config/preview',{'config':dict(autoRestore=True,normalGroupId='group-test')},ok=False)
+
     def test_plan_restores_multiple_normal_groups(self):
         self.normal_group_setup()
         plan=self.plan('recovery','group-degraded')
@@ -2802,9 +2861,44 @@ class Integration(unittest.TestCase):
         self.host.member_counts={'group-degraded':1}
         for item in (plan,unlimited):item['schedule']['enabled']=False
         self.config(schedules=[plan,unlimited],targetGroupMaxAccounts=1)
-        self.submit();self.host.tick(2)
+        identity=self.submit();self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-test'])
+        self.assertEqual(self.host.group_list_calls,calls+1)
+        self.assertEqual(self.host.request('api/report?id='+identity)['groupState'],'skipped')
+
+    def test_degraded_cap_all_detection_sources(self):
+        self.config(schedules=[self.plan('routine','group-test')],passive=dict(enabled=True),
+                    autoMoveGroup=True,targetGroupId='group-degraded',targetGroupMaxAccounts=2,
+                    triggerCooldownMinutes=0,detectionMethod='top_p')
+        self.host.member_counts={'group-degraded':2}
+        original=self.host.callback
+        def callback(method,p,body):
+            if method=='host.model.stream_read':
+                return model_events({'type':'response.completed','response':{'top_p':0.98}},end=True)
+            return original(method,p,body)
+        self.host.callback=callback
+        for source in ('manual','schedule','passive','error_code'):
+            if source=='manual': self.submit()
+            if source=='schedule': self.run_plan('routine')
+            if source=='passive': self.passive_sample('passive')
+            if source=='error_code': self.error_log('log')
+            self.host.tick(2)
+            j=next(j for j in self.host.request('api/jobs')['jobs'] if j['source']==source)
+            self.assertEqual((j['verdict'],j['groupState']),('degraded','skipped'))
+            self.assertIn('已有2个账户，达到上限2',j['message'])
+        self.assertEqual(self.host.move_calls,0)
+        self.assertEqual(self.host.group_list_calls,4)
+
+    def test_manual_moves_bypass_degraded_cap(self):
+        self.config(autoMoveGroup=True,targetGroupId='group-degraded',targetGroupMaxAccounts=1)
+        self.host.member_counts={'group-degraded':1}
+        self.assertTrue(self.host.request('api/move-degraded',dict(accountId='acct-test'))['moved'])
         self.assertEqual(self.host.memberships,['group-degraded'])
-        self.assertEqual(self.host.group_list_calls,calls)
+        self.host.memberships=['group-test']
+        result=self.host.request('api/move-degraded',dict(accountIds=['acct-test'],targetGroupIds=['group-degraded']))
+        self.assertEqual(result['movedIds'],['acct-test'])
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        self.assertEqual(self.host.group_list_calls,0)
 
     def test_multi_plan_restore_guards_and_validation(self):
         p=self.plan('recover','group-test')

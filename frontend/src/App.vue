@@ -328,10 +328,10 @@ const snapshot = computed(() => {
   if (!r || !c) return []
   const planRows = r.plan ? [
     ['定时计划', r.plan.name], ['计量 Key', c.keyId], ['并行上限', c.maxConcurrency],
-    ['确认降智后停用', c.autoDisable?'是':'否'], ['降智移组', c.autoMoveGroup ? (c.targetGroupMaxAccounts ? `${groupName(c.targetGroupId)} · 最多 ${c.targetGroupMaxAccounts} 个` : groupName(c.targetGroupId)) : '关闭'],
   ] : []
   const common = [
     ...planRows,
+    ['确认降智后停用', c.autoDisable?'是':'否'], ['降智移组', c.autoMoveGroup ? (c.targetGroupMaxAccounts ? `${groupName(c.targetGroupId)} · 最多 ${c.targetGroupMaxAccounts} 个` : groupName(c.targetGroupId)) : '关闭'],
     ['检测前移组', c.moveBeforeDetection ? groupName(c.pendingGroupId) : '关闭'],
     ['未降智自动移回', c.autoRestore || r.plan?.autoRestore ? restoreLabel(c, r.originalGroupIds) : '关闭'],
     ['检测顺序', methodNames(c)], ['确认复检', c.confirmationMethod ? detectionMethodLabels[c.confirmationMethod] : '不要求'],
@@ -919,6 +919,7 @@ onUnmounted(() => { disposed=true; toolbarObserver?.disconnect(); if(timer) clea
             <span v-if="pendingMove.rows.length > 6" class="pill tone-neutral">另 {{ pendingMove.rows.length - 6 }} 个</span>
           </div>
         </template>
+        <p v-if="pendingMove.group === 'degraded' && config?.targetGroupMaxAccounts" class="help">手动移组不受降智分组最大账户数限制，移入后可能超过 {{ config.targetGroupMaxAccounts }} 个账户。</p>
         <p v-if="pendingMove.missing" class="help text-danger">另有 {{ pendingMove.missing }} 个账户无历史原分组信息，将跳过。</p>
         <p v-if="pendingMove.skipped > pendingMove.missing" class="help">另有 {{ pendingMove.skipped - pendingMove.missing }} 个账户已在目标分组或暂不可移组，将跳过。</p>
         <div class="notice tone-warning"><TriangleAlert :size="15" /><span>目标分组将替换账户的全部当前分组，调度状态保持不变。</span></div>
@@ -938,6 +939,7 @@ onUnmounted(() => { disposed=true; toolbarObserver?.disconnect(); if(timer) clea
         <div v-if="confirmAccounts.length" class="dlg-accounts"><span v-for="(name,i) in confirmAccounts.slice(0,6)" :key="i" class="pill group-pill">{{ name }}</span><span v-if="confirmAccounts.length > 6" class="pill tone-neutral">另 {{ confirmAccounts.length - 6 }} 个</span></div>
         <ul class="dlg-notes"><li>检测顺序 · {{ methodNames(config) }}</li><li v-if="config?.confirmationMethod">疑似降智时追加复检 · {{ detectionMethodLabels[config.confirmationMethod] }}</li><li>提交后立即请求执行，离开页面后后台会继续处理排队任务。</li></ul>
         <div v-if="config?.moveBeforeDetection" class="notice tone-warning"><TriangleAlert :size="15" /><span>检测前将移入 {{ groupName(config.pendingGroupId) }}，替换原有分组。{{ config.autoRestore ? '明确未降智后移回 ' + restoreLabel(config) + '。' : '未启用自动移回。' }}</span></div>
+        <div v-else-if="config?.autoRestore" class="notice tone-warning"><TriangleAlert :size="15" /><span>原地检测时，仅属于「{{ groupName(config.targetGroupId) }}」的账户明确未降智后将移回 {{ restoreLabel(config) }}。</span></div>
         <div v-if="config?.autoDisable" class="notice tone-warning"><TriangleAlert :size="15" aria-hidden="true" /><span>已开启：确认降智后自动关闭该账户调度。</span></div>
         <div v-if="config?.autoMoveGroup" class="notice tone-warning"><TriangleAlert :size="15" aria-hidden="true" /><span>已开启：确认降智后移入 {{ allGroups.find(g=>g.id===config?.targetGroupId)?.name || config?.targetGroupId }}，替换原有分组。</span></div>
         <div v-if="muteTouched" class="notice tone-info" role="status"><CircleCheck :size="15" aria-hidden="true" /><span v-if="config?.skipDetectConfirm">已设为不再弹出，以后点击检测会直接加入队列。如需再次开启，请前往「参数配置 → 触发方式 → 手动触发」，打开「手动检测前弹出确认窗口」并保存。</span><span v-else>已恢复，检测前会继续弹出此窗口。</span></div>

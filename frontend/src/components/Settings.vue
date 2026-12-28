@@ -303,9 +303,6 @@ const toggleModel = (model: string, checked: boolean) => {
   cfg.value.degradedModels = checked ? [...cfg.value.degradedModels, model] : cfg.value.degradedModels.filter(x => x !== model)
 }
 
-watch(() => cfg.value.moveBeforeDetection, enabled => {
-  if (!enabled) cfg.value.autoRestore = false
-})
 const restoreOptions = [{ value: 'normal', label: '移回正常分组' }, { value: 'original', label: '移回原分组' }]
 function restoreTarget(field: 'restoreOriginal' | 'manualRestoreOriginal') {
   return computed({
@@ -317,12 +314,13 @@ const autoTarget = restoreTarget('restoreOriginal')
 const manualTarget = restoreTarget('manualRestoreOriginal')
 const restoreError = computed(() => {
   const c = cfg.value
-  if (!c.moveBeforeDetection) return ''
-  if (!c.pendingGroupId) return '请选择待测试分组'
-  if (!c.autoRestore || c.restoreOriginal) return ''
+  if (c.moveBeforeDetection && !c.pendingGroupId) return '请选择待测试分组'
+  if (!c.autoRestore) return ''
+  if (!c.moveBeforeDetection && !c.targetGroupId) return '原地检测自动移回需要选择降智目标分组'
+  if (c.restoreOriginal) return ''
   const normal = c.normalGroupIds ?? []
   if (!normal.length) return '请选择未降智后移回的正常分组'
-  if (normal.some(g => [c.pendingGroupId, c.targetGroupId].includes(g))) return '正常分组须与待测试、降智目标分组不同'
+  if (normal.some(g => g === c.targetGroupId || (c.moveBeforeDetection && g === c.pendingGroupId))) return '正常分组须与降智目标分组及启用的待测试分组不同'
   return ''
 })
 const invalidCodes = computed(() => splitCodes(codesText.value).filter(code => /^\d+$/.test(code)
@@ -729,7 +727,7 @@ function save() {
             <template v-if="cfg.autoMoveGroup">
               <label class="field-label" :for="id('cap')">降智分组最大账户数</label>
               <input :id="id('cap')" class="control" type="number" min="0" max="100000" step="1" :value="cfg.targetGroupMaxAccounts ?? 0" :aria-describedby="id('cap-help')" @input="number($event, 'targetGroupMaxAccounts')">
-              <span :id="id('cap-help')" class="help">仅限制定时计划自动移入，0 表示不限。按宿主分组全部成员计数，满员时新账户留在当前分组。</span>
+              <span :id="id('cap-help')" class="help">手动检测、定时、被动和日志触发后的自动移入均受限，0 表示不限。组内全部账户计入人数。直接手动移组不受限。</span>
             </template>
           </div>
           <div class="field">
@@ -750,8 +748,8 @@ function save() {
             <span class="help">移组成功后才发送请求。失败、取消或证据不足时，账户留在待测试组。</span>
           </div>
           <div class="action-row">
-            <ZSwitch v-model="cfg.autoRestore" :disabled="!cfg.moveBeforeDetection" label="未降智时自动移回" />
-            <span class="help">{{ cfg.moveBeforeDetection ? '仅在明确判定未降智且账户仍在待测试组时执行。' : '需先开启检测前移组。' }}</span>
+            <ZSwitch v-model="cfg.autoRestore" label="未降智时自动移回" />
+            <span class="help">{{ cfg.moveBeforeDetection ? '仅在明确判定未降智且账户仍在待测试组时执行。' : '原地检测时，仅当提交和移回时账户都只属于降智目标分组，且明确判定未降智，才会移回。' }}</span>
           </div>
         </div>
       </div>

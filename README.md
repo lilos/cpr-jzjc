@@ -1,13 +1,13 @@
 > [!IMPORTANT]
 > **提示：**
 > 
-> **[v3.7.2](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.2)** 适配 CPR 3.70.0 正式版。宿主只接受 RPC v9。升级宿主后，请上传新版插件包并更新现有实例。
+> **[v3.7.3](https://github.com/lilos/cpr-jzjc/releases/tag/v3.7.3)** 支持原地复测未降智后自动移回。所有自动移入降智组的操作共用人数上限，直接手动移组除外。兼容 CPR 3.70.0 RC4 至正式版。
 > 
 > **26/12/15：** 降智号目前均路由到 **`gpt-5.6-luna`** 模型，代号为 `gpt-x-xx-degrade2-luna-1p-codexswic-ev3`。降智账号指纹检测结果一定为 **`5.6luna`**，模型信号非常强烈。
 
 # CPR 账号降智检测
 
-[![Release](https://img.shields.io/github/v/release/Victor-Tau/cpr-jzjc)](https://github.com/Victor-Tau/cpr-jzjc/releases/latest)
+[![Release](https://img.shields.io/github/v/release/lilos/cpr-jzjc)](https://github.com/lilos/cpr-jzjc/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![CPR 3.70.0 RC4 至正式版](https://img.shields.io/badge/CPR-3.70.0--rc.4_to_3.70.0-2563eb.svg)](https://github.com/zyycn/codex-proxy-rs/releases/tag/v3.70.0)
 
@@ -22,13 +22,13 @@
 | 失败处理 | 每轮失败后重试 0–99 次；认证、Key 权限或模型参数拒绝后，可选择停止账户调度或保留调度等待下次自动检测 |
 | 降智检测与复检 | 指纹、音频和 `top_p` 可单独或组合启用，支持调整执行顺序和指定复检方法 |
 | 检测进程 | 手动、被动、日志和定时共用检测请求、降智检测及降智处理。同一账户已有任务时跳过重复触发 |
-| 定时检查 | 同时启用多个计划，按 CPR 分组、订阅等筛选或指定账户，分别设置周期和优先级，使用统一的检测前移组和未降智自动移回设置，可限制自动移入降智分组的账户数 |
+| 定时检查 | 同时启用多个计划，按 CPR 分组、订阅等筛选或指定账户，分别设置周期和优先级，使用统一的检测前移组和未降智自动移回设置 |
 | [被动检测](docs/usage.md#被动检测) | 独立筛选订阅和分组，按上游模型配置 HTTP Safety Buffering、HTTP 和 WebSocket 的 `top_p`。命中后按检测进程设置主动复测 |
 | 请求观测 | 按账户查看最近一次有效请求的上游模型、协议、采样值和安全缓冲信号，支持状态筛选与搜索 |
 | 请求日志触发 | 匹配 HTTP 状态码或上游错误码，按订阅、分组和冷却规则自动排队检测 |
 | 历史保留 | 按账户保留最近 N 条检测记录（默认 10，可设 1–100） |
 | 检测报告 | 查看每轮候选模型置信度或排名分、家族概率、请求记录、配置快照与指纹库版本 |
-| 账户处理 | 确认降智后可自动关闭调度、移入指定分组。支持单个或批量移组，手动或未降智后自动[移回原分组或指定的正常分组](docs/usage.md#检测前后移组) |
+| 账户处理 | 确认降智后可自动关闭调度、移入指定分组。所有检测方式自动移入降智组均受人数上限约束。支持不受上限限制的单个或批量手动移组，手动或未降智后自动[移回原分组或指定的正常分组](docs/usage.md#检测前后移组) |
 | 指纹库更新 | 检查并应用上游指纹库，支持回退上一版本和恢复内置库 |
 | 配置备份 | 导出、校验和导入 JSON 配置；更新现有实例时保留配置及历史 |
 
@@ -53,7 +53,7 @@
 
 | 项目 | 当前构建版本要求 |
 | --- | --- |
-| 插件版本 | **3.7.2** |
+| 插件版本 | **3.7.3** |
 | CPR 宿主 | **3.70.0 正式版或 3.70.0-rc.4**（RPC v9）。RC3 请使用 [v3.7.1](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.1)，RC1、RC2 请使用 [v3.7.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.0)，3.69 请使用 [v3.3.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.3.0) |
 | 平台 | **Linux x86_64 或 ARM64，glibc 2.36+** |
 | 运行模式 | `trustedProcess` |
@@ -63,7 +63,7 @@
 
 ### 首次安装
 
-1. 从 [Releases](https://github.com/Victor-Tau/cpr-jzjc/releases/latest) 下载匹配宿主架构的安装包。x86_64 选择 `x86_64-unknown-linux-gnu.tar.gz`，ARM64 选择 `aarch64-unknown-linux-gnu.tar.gz`，可同时下载对应的 `.sha256` 校验文件。
+1. 从 [Releases](https://github.com/lilos/cpr-jzjc/releases/latest) 下载匹配宿主架构的安装包。x86_64 选择 `x86_64-unknown-linux-gnu.tar.gz`，ARM64 选择 `aarch64-unknown-linux-gnu.tar.gz`，可同时下载对应的 `.sha256` 校验文件。
 2. 在 CPR 中打开「插件管理 → 安装插件 → 上传包」，上传下载的安装包并启用。
 3. 打开「账号降智检测 → 参数配置」，在「检测请求」选择已有计量 Key，在「降智检测」勾选初检方法，核对指纹检测模型及判定规则，点击「保存全部参数」。
 4. 回到「账户检测」，先选择一个账户执行检测，在报告中查看结果，再按需启用批量检测或定时检查。
@@ -76,6 +76,8 @@
 评分在插件进程内完成，首次使用时解码参考库，后续任务可复用已解码的检测器。
 
 ### 更新现有实例
+
+**[3.7.3 变更说明](docs/releases/v3.7.3.md)** · 检测前移组和未降智自动移回可分别开启。
 
 **[3.7.2 变更说明](docs/releases/v3.7.2.md)** · CPR 3.70.0 正式版和 RC4 无法加载 RPC v7 插件。在「插件管理」上传 v3.7.2 安装包，更新现有实例并重新启用，即可保留配置、计划、历史和指纹库。
 

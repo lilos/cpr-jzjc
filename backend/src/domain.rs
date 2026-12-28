@@ -243,7 +243,7 @@ pub struct DetectionConfig {
     pub auto_disable: bool,
     pub auto_move_group: bool,
     pub target_group_id: String,
-    /// `0` does not limit scheduled moves and is omitted so older plugins can read the state.
+    /// `0` does not limit group membership and is omitted so older plugins can read the state.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub target_group_max_accounts: u32,
     #[serde(default = "default_max_concurrency")]
@@ -569,17 +569,17 @@ impl Config {
             return Err("请选择有效的待测试分组".into());
         }
         let normal = self.normal_groups();
-        if self.auto_restore && !self.move_before_detection {
-            return Err("自动移回需要先启用检测前移入待测试分组".into());
+        if self.auto_restore && !self.move_before_detection && self.target_group_id.is_empty() {
+            return Err("原地检测自动移回需要选择降智目标分组".into());
         }
         if self.auto_restore
             && !self.restore_original
             && (normal.is_empty()
-                || normal.contains(&self.pending_group_id)
+                || (self.move_before_detection && normal.contains(&self.pending_group_id))
                 || normal.contains(&self.target_group_id))
         {
             return Err(
-                "自动移回需要选择待测试分组和正常分组，正常分组须与待测试、降智目标分组不同".into(),
+                "自动移回的正常分组不能为空，且须与降智目标分组及启用的待测试分组不同".into(),
             );
         }
         if normal.len() > 100
@@ -1019,6 +1019,9 @@ pub struct Job {
     pub group_error: Option<String>,
     #[serde(default)]
     pub trigger_group_verified: bool,
+    /// Only accounts exclusively in the degraded group at submission can return in place.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub started_in_degraded_group: bool,
     /// None means no trusted snapshot. An empty list means ungrouped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_group_ids: Option<Vec<String>>,
@@ -1191,7 +1194,8 @@ impl Job {
             .any(|s| ["pending", "attempting"].contains(&s.as_str()))
     }
     pub fn should_restore_group(&self) -> bool {
-        ((self.trigger_group_verified && self.config.auto_restore)
+        (((self.trigger_group_verified || self.started_in_degraded_group)
+            && self.config.auto_restore)
             || (self.source == "schedule"
                 && self.plan.as_ref().is_some_and(|p| p.legacy_auto_restore)))
             && self.status == "completed"
