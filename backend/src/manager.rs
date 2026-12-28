@@ -130,6 +130,12 @@ pub struct Manager {
     /// Host instance ID, used to ignore this plugin's own probe failures.
     pub instance_id: String,
 }
+
+enum DegradedMove {
+    Moved,
+    Full { count: u64, limit: u32 },
+}
+
 impl Manager {
     pub fn new(progress: Arc<Progress>) -> Self {
         Self {
@@ -979,6 +985,7 @@ impl Manager {
         }
         compatible.trigger_paused = false;
         compatible.passive = None;
+        compatible.target_group_max_accounts = 0;
         compatible.keep_first_normal_group();
         compatible.keep_legacy_method();
         compatible
@@ -1013,6 +1020,10 @@ impl Manager {
                     *audio = None;
                     changed = true;
                 }
+            }
+            if job.config.target_group_max_accounts != 0 {
+                job.config.target_group_max_accounts = 0;
+                changed = true;
             }
             if changed || !job.config.normal_group_ids.is_empty() {
                 job.config.keep_first_normal_group();
@@ -1440,7 +1451,7 @@ impl Manager {
             // spend its remaining budget on redundant identity/update calls.
             let current = host::account_groups(host, &j.account_id).await?;
             if group_set(&current) == wanted {
-                return Ok(());
+                return Ok(DegradedMove::Moved);
             }
             if j.trigger_group_verified {
                 if current != [j.config.pending_group_id.as_str()] {
@@ -1453,6 +1464,18 @@ impl Manager {
                 return Err(fault("账户分组已变化，已停止计划自动移组"));
             }
             if !restore {
+                let limit = j.config.target_group_max_accounts;
+                // Only a scheduled plan admits new members under this cap.
+                // An account already in the group is not a new member.
+                if j.source == "schedule"
+                    && limit > 0
+                    && !current.iter().any(|id| id == &j.config.target_group_id)
+                {
+                    let count = host::group_member_count(host, &j.config.target_group_id).await?;
+                    if count >= u64::from(limit) {
+                        return Ok(DegradedMove::Full { count, limit });
+                    }
+                }
                 Self::action_account(host, j).await?;
             }
             Self::write_groups(
@@ -1465,7 +1488,7 @@ impl Manager {
             )
             .await?;
             Self::action_account(host, j).await?;
-            Ok(())
+            Ok(DegradedMove::Moved)
         };
         let result = match deadline {
             Some(deadline) => match tokio::time::timeout_at(deadline, action).await {
@@ -1483,7 +1506,14 @@ impl Manager {
             None => action.await,
         };
         match result {
-            Ok(()) => self.jobs[i].0.group_state = "moved".into(),
+            Ok(DegradedMove::Moved) => self.jobs[i].0.group_state = "moved".into(),
+            Ok(DegradedMove::Full { count, limit }) => {
+                let job = &mut self.jobs[i].0;
+                job.group_state = "skipped".into();
+                job.group_error = Some(format!(
+                    "降智分组已有{count}个账户，达到上限{limit}，未移组"
+                ));
+            }
             Err(e) => {
                 self.jobs[i].0.group_state = "failed".into();
                 self.jobs[i].0.group_error = Some(e.message);

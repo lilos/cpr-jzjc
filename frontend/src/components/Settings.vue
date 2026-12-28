@@ -228,7 +228,7 @@ const dirty = computed(() => {
   return !mapping || snapshot(cfg.value, mapping) !== savedSnapshot.value
 })
 
-type NumberKey = 'challengesPerRound' | 'maxOutputTokens' | 'timeoutSeconds' | 'maxConcurrency' | 'lowConfidencePercent' | 'degradedPercent' | 'confirmationRounds' | 'lowConfidenceRetries' | 'failureRetries' | 'retryDelaySeconds' | 'retentionPerAccount' | 'triggerCooldownMinutes' | 'updateIntervalHours'
+type NumberKey = 'challengesPerRound' | 'maxOutputTokens' | 'timeoutSeconds' | 'maxConcurrency' | 'lowConfidencePercent' | 'degradedPercent' | 'confirmationRounds' | 'lowConfidenceRetries' | 'failureRetries' | 'retryDelaySeconds' | 'retentionPerAccount' | 'triggerCooldownMinutes' | 'updateIntervalHours' | 'targetGroupMaxAccounts'
 interface NumberField { key: NumberKey; label: string; min: number; max?: number; step?: number; help: string; detail?: string }
 function number(event:Event,key:NumberKey) {
   cfg.value[key]=Number((event.target as HTMLInputElement).value)
@@ -458,7 +458,7 @@ function save() {
     </div>
     <div v-if="cfg.reviewScheduleActions" class="notice review-actions tone-warning block" role="status">
       <TriangleAlert :size="15" />
-      <span>旧计划已改用全局检测参数。确认降智后自动移组当前{{ cfg.autoMoveGroup ? '开启' : '关闭' }}。请核对降智目标和正常分组。</span>
+      <span>旧计划已改用全局检测参数。确认降智后自动移组当前{{ cfg.autoMoveGroup ? '开启' : '关闭' }}。请核对降智目标、降智分组最大账户数和正常分组。</span>
       <ZButton v-if="currentSection !== 'actions'" size="small" @click="showSection('actions')">核对降智处理</ZButton>
       <ZButton v-else size="small" @click="cfg.reviewScheduleActions=false">已核对，保存后不再提示</ZButton>
     </div>
@@ -726,6 +726,11 @@ function save() {
             <span class="field-label">降智目标分组</span>
             <ZSelect v-model="cfg.targetGroupId" :options="targetOptions" placeholder="选择已有分组" aria-label="降智目标分组" />
             <span class="help">手动和自动「移入降智」共用</span>
+            <template v-if="cfg.autoMoveGroup">
+              <label class="field-label" :for="id('cap')">降智分组最大账户数</label>
+              <input :id="id('cap')" class="control" type="number" min="0" max="100000" step="1" :value="cfg.targetGroupMaxAccounts ?? 0" :aria-describedby="id('cap-help')" @input="number($event, 'targetGroupMaxAccounts')">
+              <span :id="id('cap-help')" class="help">仅限制定时计划自动移入，0 表示不限。按宿主分组全部成员计数，满员时新账户留在当前分组。</span>
+            </template>
           </div>
           <div class="field">
             <span class="field-label">正常分组</span>

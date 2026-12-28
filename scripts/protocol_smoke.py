@@ -81,7 +81,8 @@ class Host:
         self.fail_put=None;self.model_read_delay=0;self.model_response_delay=0;self.callback_response_delay=0
         self.additional_accounts=[];self.error_logs=[];self.error_log_queries=[];self.fail_error_log=False
         self.groups=[{'id':'group-test','name':'测试组'},{'id':'group-degraded','name':'降智隔离组'}]
-        self.memberships=['group-test'];self.move_calls=0;self.fail_move=False;self.ignore_move=False;self.updates=[]
+        self.memberships=['group-test'];self.member_counts={};self.group_list_calls=0
+        self.move_calls=0;self.fail_move=False;self.ignore_move=False;self.updates=[]
         env=os.environ.copy()
         command=[str(binary)]
         self.process=subprocess.Popen(command,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env)
@@ -300,6 +301,13 @@ class Host:
                     if not self.ignore_move:self.memberships=update['groupIds']
                 else:raise AssertionError(update)
                 data={}
+            elif uri.startswith('/api/admin/account-groups?'):
+                from urllib.parse import urlparse, parse_qs
+                q=parse_qs(urlparse(uri).query)
+                assert int(q['pageSize'][0])<=200, q
+                page=int(q['page'][0]);size=int(q['pageSize'][0]);self.group_list_calls+=1
+                items=[{'id':g['id'],'name':g['name'],'memberCount':self.member_counts.get(g['id'],0)} for g in self.groups]
+                data={'items':items[(page-1)*size:page*size],'page':{'page':page,'pageSize':size,'total':len(items),'totalPages':(len(items)+size-1)//size}}
             elif uri.startswith('/api/admin/account-groups/options?'):
                 from urllib.parse import urlparse, parse_qs
                 page=int(parse_qs(urlparse(uri).query)['page'][0]);items=self.groups[(page-1)*200:page*200]
@@ -392,12 +400,13 @@ class Integration(unittest.TestCase):
         self.assertEqual([fresh[k] for k in ['lowConfidencePercent','degradedPercent','confirmationRounds','lowConfidenceRetries','retryDelaySeconds','retentionDays','retentionPerAccount']],[20,90,1,1,10,3,10])
         saved=self.config(lowConfidencePercent=60,degradedPercent=80,confirmationRounds=3,lowConfidenceRetries=2,retryDelaySeconds=30,timeoutSeconds=999)
         self.host.close();state=copy.deepcopy(self.host.state)
-        for key in ['autoMoveGroup','targetGroupId']:state[('control','main')]['value']['config'].pop(key)
+        for key in ['autoMoveGroup','targetGroupId','targetGroupMaxAccounts']:state[('control','main')]['value']['config'].pop(key,None)
         self.host=Host(state=state);self.addCleanup(self.host.close)
         loaded=self.host.request('api/bootstrap')['config']
         for key in saved:
-            if key not in ['autoMoveGroup','targetGroupId']:self.assertEqual(loaded[key],saved[key])
+            if key not in ['autoMoveGroup','targetGroupId','targetGroupMaxAccounts']:self.assertEqual(loaded[key],saved[key])
         self.assertFalse(loaded['autoMoveGroup']);self.assertEqual(loaded['targetGroupId'],'')
+        self.assertEqual(loaded.get('targetGroupMaxAccounts',0),0)
 
     def test_legacy_config_and_null_score_history_survive_restart(self):
         cfg=self.config(reasoningEffort='low')
@@ -457,7 +466,7 @@ class Integration(unittest.TestCase):
         preview=self.host.request('api/config/preview',{'config':old})['config']
         self.assertEqual(preview['confirmationRounds'],3);self.assertFalse(preview['autoMoveGroup'])
         after=self.host.request('api/bootstrap');self.assertEqual(before['config'],after['config']);self.assertEqual(before['configRevision'],after['configRevision'])
-        for bad in [{'degradedPercent':101},{'unknownField':True},{'confirmationRounds':0},{'autoMoveGroup':True},{'failureRetries':100},{'failureRetries':-1},{'failureRetries':1.5},{'requestRejectedAction':'unknown'}]:
+        for bad in [{'degradedPercent':101},{'unknownField':True},{'confirmationRounds':0},{'autoMoveGroup':True},{'failureRetries':100},{'failureRetries':-1},{'failureRetries':1.5},{'requestRejectedAction':'unknown'},{'targetGroupMaxAccounts':100001},{'targetGroupMaxAccounts':-1},{'targetGroupMaxAccounts':1.5}]:
             cfg=copy.deepcopy(before['config']);cfg.update(bad)
             self.host.request('api/config/preview',{'config':cfg},ok=False)
         self.assertEqual(self.host.request('api/bootstrap')['config'],before['config'])
@@ -2731,6 +2740,71 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.host.request('api/jobs')['nextDue'],due)
         self.assertEqual([u['groupIds'] for u in self.host.updates],[['pending'],['group-degraded'],['pending'],['group-test']])
         self.assertEqual(self.host.disable_calls,0)
+
+    def test_schedule_degraded_group_cap_counts_host_members(self):
+        original=self.host.callback
+        def callback(method,p,body):
+            if method!='host.model.stream_read':return original(method,p,body)
+            return model_events({'type':'response.failed','response':{'error':{'message':'Audio input is not supported by this model.','code':'invalid_value','param':'input','type':'invalid_request_error'}}},end=True)
+        self.host.callback=callback
+        shared=dict(detectionMethod='audio',failureRetries=0,autoMoveGroup=True,targetGroupId='group-degraded')
+        plan=self.plan('cap','group-test')
+        plan['schedule']['intervalMinutes']=60
+        self.config(schedules=[plan],targetGroupMaxAccounts=1,**shared)
+        self.host.member_counts={'group-degraded':0}
+        self.assertEqual(self.run_plan('cap')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        self.assertEqual(self.host.request('api/jobs')['jobs'][0]['groupState'],'moved')
+        self.assertEqual(self.host.group_list_calls,1)
+        self.host.memberships=['group-test']
+        self.host.member_counts={'group-degraded':1}
+        self.assertEqual(self.run_plan('cap','full')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-test'])
+        full=max(self.host.request('api/jobs')['jobs'],key=lambda job:job['createdAt'])
+        self.assertEqual(full['groupState'],'skipped')
+        self.assertIn('已有1个账户，达到上限1',full['message'])
+        self.assertEqual(self.host.move_calls,1)
+        plan['schedule']['enabled']=False
+        inside_plan=self.plan('inside','group-degraded')
+        inside_plan['schedule']['intervalMinutes']=60
+        self.host.memberships=['group-degraded']
+        self.config(schedules=[plan,inside_plan])
+        calls=self.host.group_list_calls
+        moves=self.host.move_calls
+        self.assertEqual(self.run_plan('inside')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        inside=max(self.host.request('api/jobs')['jobs'],key=lambda job:job['createdAt'])
+        self.assertEqual(inside['groupState'],'moved')
+        self.assertNotIn('达到上限',inside['message'])
+        self.assertEqual(self.host.group_list_calls,calls)
+        self.assertEqual(self.host.move_calls,moves)
+        self.host.memberships=['group-degraded','group-test']
+        self.assertEqual(self.run_plan('inside','tighten')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        self.assertEqual(self.host.group_list_calls,calls)
+        self.assertEqual(self.host.move_calls,moves+1)
+        self.host.memberships=['group-test']
+        self.host.member_counts={'group-degraded':5}
+        unlimited=self.plan('open','group-test')
+        unlimited['schedule']['intervalMinutes']=60
+        plan['schedule']['enabled']=False
+        self.config(schedules=[plan,unlimited],targetGroupMaxAccounts=0)
+        calls=self.host.group_list_calls
+        self.assertEqual(self.run_plan('open')['submitted'],1)
+        self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        self.assertEqual(self.host.group_list_calls,calls)
+        self.host.memberships=['group-test']
+        self.host.member_counts={'group-degraded':1}
+        for item in (plan,unlimited):item['schedule']['enabled']=False
+        self.config(schedules=[plan,unlimited],targetGroupMaxAccounts=1)
+        self.submit();self.host.tick(2)
+        self.assertEqual(self.host.memberships,['group-degraded'])
+        self.assertEqual(self.host.group_list_calls,calls)
 
     def test_multi_plan_restore_guards_and_validation(self):
         p=self.plan('recover','group-test')

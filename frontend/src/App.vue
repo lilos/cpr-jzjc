@@ -328,7 +328,7 @@ const snapshot = computed(() => {
   if (!r || !c) return []
   const planRows = r.plan ? [
     ['定时计划', r.plan.name], ['计量 Key', c.keyId], ['并行上限', c.maxConcurrency],
-    ['确认降智后停用', c.autoDisable?'是':'否'], ['降智移组',c.autoMoveGroup?groupName(c.targetGroupId):'关闭'],
+    ['确认降智后停用', c.autoDisable?'是':'否'], ['降智移组', c.autoMoveGroup ? (c.targetGroupMaxAccounts ? `${groupName(c.targetGroupId)} · 最多 ${c.targetGroupMaxAccounts} 个` : groupName(c.targetGroupId)) : '关闭'],
   ] : []
   const common = [
     ...planRows,

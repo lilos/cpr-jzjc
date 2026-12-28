@@ -469,6 +469,43 @@ pub async fn groups(host: &HostClient) -> Result<Vec<Group>, PluginFault> {
     }
     Err(fault("分组数量超过200000"))
 }
+
+/// CPR `memberCount` counts every account in `account_group_accounts`.
+pub async fn group_member_count(host: &HostClient, group_id: &str) -> Result<u64, PluginFault> {
+    let mut seen = BTreeSet::new();
+    for page in 1..=1000 {
+        let data = admin(
+            host,
+            "GET",
+            &format!("/api/admin/account-groups?page={page}&pageSize=200"),
+            None,
+        )
+        .await?;
+        let items = data["items"]
+            .as_array()
+            .ok_or_else(|| fault("分组列表缺少items"))?;
+        for item in items {
+            let id = item["id"].as_str().ok_or_else(|| fault("分组ID无效"))?;
+            if !seen.insert(id.to_owned()) {
+                return Err(fault("宿主分组分页重复"));
+            }
+            if id == group_id {
+                return item["memberCount"]
+                    .as_u64()
+                    .ok_or_else(|| fault("分组人数缺失"));
+            }
+        }
+        if items.len() < 200
+            || data["page"]["totalPages"]
+                .as_u64()
+                .is_some_and(|total| page >= total)
+        {
+            break;
+        }
+    }
+    Err(fault("降智目标分组不存在，请重新选择"))
+}
+
 pub async fn account_groups(
     host: &HostClient,
     account_id: &str,
