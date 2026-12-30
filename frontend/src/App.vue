@@ -987,7 +987,7 @@ onUnmounted(() => { disposed=true; toolbarObserver?.disconnect(); if(timer) clea
             <div><dt>检测顺序</dt><dd>{{ methodNames(report.config) }}</dd></div>
             <div v-if="report.config.confirmationMethod"><dt>确认复检</dt><dd>{{ detectionMethodLabels[report.config.confirmationMethod] }}</dd></div>
             <div v-if="report.triggerGroupVerified"><dt>检测前已移入</dt><dd>{{ groupName(report.config.pendingGroupId) }}</dd></div>
-            <div v-if="report.verdict==='no_match' && report.groupState==='moved'"><dt>已移回</dt><dd>{{ restoreLabel(report.config, report.originalGroupIds) }}</dd></div>
+            <div v-if="report.verdict==='no_match' && report.groupState==='moved'"><dt>{{ report.plan ? '检测后分组' : '已移回' }}</dt><dd>{{ restoreLabel(report.config, report.originalGroupIds) }}</dd></div>
             <div><dt>检测轮次</dt><dd class="tabular">{{ report.rounds.length }} 轮</dd></div>
             <div><dt>采样尝试</dt><dd class="tabular">{{ report.attempts.length }} 次</dd></div>
             <div v-if="usesDetectionMethod(report.config, 'fingerprint')"><dt>指纹库</dt><dd class="mono" :title="report.bankHash ?? undefined">{{ report.bankCommit?.slice(0,12) || '—' }}</dd></div>

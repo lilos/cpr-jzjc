@@ -2796,7 +2796,11 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.run_plan('recovery')['submitted'],1)
         self.host.tick(2)
         self.assertEqual(self.host.memberships,['group-test'])
-        self.assertEqual(self.host.request('api/jobs')['nextDue'],due)
+        snapshot=self.host.request('api/jobs')
+        self.assertEqual(snapshot['nextDue'],due)
+        messages={j['plan']['id']:j['message'] for j in snapshot['jobs']}
+        self.assertIn('已移入指定分组',messages['normal'])
+        self.assertEqual(messages['recovery'],'未降智；已移回正常分组')
         self.assertEqual([u['groupIds'] for u in self.host.updates],[['pending'],['group-degraded'],['pending'],['group-test']])
         self.assertEqual(self.host.disable_calls,0)
 
@@ -2837,6 +2841,7 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.host.memberships,['group-degraded'])
         inside=max(self.host.request('api/jobs')['jobs'],key=lambda job:job['createdAt'])
         self.assertEqual(inside['groupState'],'moved')
+        self.assertIn('仍在降智分组',inside['message'])
         self.assertNotIn('达到上限',inside['message'])
         self.assertEqual(self.host.group_list_calls,calls)
         self.assertEqual(self.host.move_calls,moves)
@@ -2846,6 +2851,8 @@ class Integration(unittest.TestCase):
         self.assertEqual(self.host.memberships,['group-degraded'])
         self.assertEqual(self.host.group_list_calls,calls)
         self.assertEqual(self.host.move_calls,moves+1)
+        tightened=next(j for j in self.host.request('api/jobs')['jobs'] if j.get('plan',{}).get('id')=='inside' and j['id']!=inside['id'])
+        self.assertIn('已移入指定分组',tightened['message'])
         self.host.memberships=['group-test']
         self.host.member_counts={'group-degraded':5}
         unlimited=self.plan('open','group-test')
@@ -2993,6 +3000,9 @@ class Integration(unittest.TestCase):
             j=next(j for j in self.host.request('api/jobs')['jobs'] if j['source']==source)
             self.assertTrue(j['triggerGroupVerified'])
             self.assertEqual((j['verdict'],j['groupState']),('no_match','moved'))
+            if source=='schedule' and not restore_original:
+                self.assertEqual(j['message'],'未降智；仍在正常分组')
+                self.assertEqual(self.host.request('api/report?id='+j['id'])['message'],j['message'])
             self.assertEqual(self.host.memberships,groups)
         self.assertEqual([u['groupIds'] for u in self.host.updates],[['pending'],groups]*4)
 

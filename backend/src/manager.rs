@@ -83,10 +83,6 @@ const TRIGGER_OVERLAP_MS: u64 = 5 * 60 * 1000;
 const TRIGGER_LOOKBACK_MS: u64 = 15 * 60 * 1000;
 const TRIGGER_MAX_LOOKBACK_MS: u64 = 60 * 60 * 1000;
 const TRIGGER_SEEN_LIMIT: usize = 1024;
-/// Account group memberships are unordered.
-fn group_set(ids: &[String]) -> BTreeSet<&str> {
-    ids.iter().map(String::as_str).collect()
-}
 fn all_exist(ids: &[String], groups: &[Group]) -> bool {
     ids.iter().all(|id| groups.iter().any(|g| &g.id == id))
 }

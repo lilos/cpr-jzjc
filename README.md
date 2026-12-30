@@ -1,7 +1,7 @@
 > [!IMPORTANT]
 > **提示：**
 > 
-> **[v3.7.3](https://github.com/lilos/cpr-jzjc/releases/tag/v3.7.3)** 支持原地复测未降智后自动移回。所有自动移入降智组的操作共用人数上限，直接手动移组除外。兼容 CPR 3.70.0 RC4 至正式版。
+> **[v3.7.4](https://github.com/lilos/cpr-jzjc/releases/tag/v3.7.4)** 定时检测前后分组相同时，显示“仍在正常分组”或“仍在降智分组”。兼容 CPR 3.70.0 RC4 至正式版。
 > 
 > **26/12/15：** 降智号目前均路由到 **`gpt-5.6-luna`** 模型，代号为 `gpt-x-xx-degrade2-luna-1p-codexswic-ev3`。降智账号指纹检测结果一定为 **`5.6luna`**，模型信号非常强烈。
 
@@ -53,7 +53,7 @@
 
 | 项目 | 当前构建版本要求 |
 | --- | --- |
-| 插件版本 | **3.7.3** |
+| 插件版本 | **3.7.4** |
 | CPR 宿主 | **3.70.0 正式版或 3.70.0-rc.4**（RPC v9）。RC3 请使用 [v3.7.1](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.1)，RC1、RC2 请使用 [v3.7.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.7.0)，3.69 请使用 [v3.3.0](https://github.com/Victor-Tau/cpr-jzjc/releases/tag/v3.3.0) |
 | 平台 | **Linux x86_64 或 ARM64，glibc 2.36+** |
 | 运行模式 | `trustedProcess` |
@@ -76,6 +76,8 @@
 评分在插件进程内完成，首次使用时解码参考库，后续任务可复用已解码的检测器。
 
 ### 更新现有实例
+
+**[3.7.4 变更说明](docs/releases/v3.7.4.md)** · 定时检测结果区分分组保持不变和实际移组。
 
 **[3.7.3 变更说明](docs/releases/v3.7.3.md)** · 检测前移组和未降智自动移回可分别开启。
 

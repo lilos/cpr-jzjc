@@ -3,6 +3,11 @@ use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Account group memberships are unordered.
+pub fn group_set(ids: &[String]) -> BTreeSet<&str> {
+    ids.iter().map(String::as_str).collect()
+}
+
 /// 旧版按天保留的固定值，仅为兼容旧配置与导入文件而保留，不再参与清理。
 pub const HISTORY_RETENTION_DAYS: u32 = 3;
 /// 每个账户默认保留的最近检测记录数。
@@ -1222,6 +1227,25 @@ impl Job {
             ("等待移回正常分组", "已移回正常分组", "移回正常分组失败")
         } else {
             ("等待移入指定分组", "已移入指定分组", "移组失败")
+        };
+        // Compare with the schedule snapshot, before any temporary test group.
+        let moved = match &self.plan {
+            Some(plan) if self.group_state == "moved" => {
+                let before = group_set(&plan.original_groups);
+                if !restore
+                    && before == group_set(std::slice::from_ref(&self.config.target_group_id))
+                {
+                    "仍在降智分组"
+                } else if restore
+                    && !self.config.restore_original
+                    && before == group_set(self.config.normal_groups())
+                {
+                    "仍在正常分组"
+                } else {
+                    moved
+                }
+            }
+            _ => moved,
         };
         for (state, pending, done, failed, error) in [
             (
